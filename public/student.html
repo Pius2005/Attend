@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Attend — Student</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div>
+      <div class="brand"><span class="dot"></span> ATTEND</div>
+      <div class="brand-sub">student</div>
+    </div>
+    <div class="who">
+      <div class="name" id="who-name"></div>
+      <div class="mono" id="who-matric" style="font-size:11px;"></div>
+      <div><a href="#" id="logout">sign out</a></div>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <div class="tab active" id="tab-checkin">Check in</div>
+    <div class="tab" id="tab-history">History</div>
+  </div>
+
+  <div id="panel-checkin">
+    <h1>Scan to check in</h1>
+    <div class="lede">Point your camera at the QR code on the lecturer's screen. Verification uses the code + this device only — never your location.</div>
+    <div class="card">
+      <div id="qr-reader"></div>
+      <div id="checkin-msg"></div>
+      <button class="secondary" id="rescan-btn" style="display:none; width:100%;">Scan again</button>
+    </div>
+  </div>
+
+  <div id="panel-history" style="display:none;">
+    <h1>Your attendance</h1>
+    <div class="lede">Every check-in recorded under your account, with the method used.</div>
+    <div class="card">
+      <table>
+        <thead><tr><th>Course</th><th>Status</th><th>Time</th></tr></thead>
+        <tbody id="history-body"></tbody>
+      </table>
+      <div id="history-empty" class="msg warn" style="display:none;">No attendance recorded yet.</div>
+    </div>
+  </div>
+
+  <div class="footnote">
+    <span class="accent">Device binding:</span> this browser is registered to your account on first check-in. Checking in from a different device later gets flagged for lecturer review — that's what stops someone else checking in on your behalf.
+  </div>
+</div>
+
+<script>
+const token = localStorage.getItem('attend_token');
+const user = JSON.parse(localStorage.getItem('attend_user') || '{}');
+const deviceId = localStorage.getItem('attend_device_id');
+if (!token || localStorage.getItem('attend_role') !== 'student') window.location.href = 'index.html';
+document.getElementById('who-name').textContent = user.name || '';
+document.getElementById('who-matric').textContent = user.matric_no || '';
+document.getElementById('logout').onclick = () => { localStorage.clear(); window.location.href = 'index.html'; };
+
+const authHeaders = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token };
+
+document.getElementById('tab-checkin').onclick = () => switchTab('checkin');
+document.getElementById('tab-history').onclick = () => switchTab('history');
+function switchTab(t) {
+  document.getElementById('tab-checkin').classList.toggle('active', t === 'checkin');
+  document.getElementById('tab-history').classList.toggle('active', t === 'history');
+  document.getElementById('panel-checkin').style.display = t === 'checkin' ? 'block' : 'none';
+  document.getElementById('panel-history').style.display = t === 'history' ? 'block' : 'none';
+  if (t === 'history') loadHistory();
+  if (t === 'checkin') startScanner();
+}
+
+async function loadHistory() {
+  const res = await fetch('/api/students/me/attendance', { headers: authHeaders });
+  const rows = await res.json();
+  const body = document.getElementById('history-body');
+  if (rows.length === 0) {
+    body.innerHTML = '';
+    document.getElementById('history-empty').style.display = 'block';
+  } else {
+    document.getElementById('history-empty').style.display = 'none';
+    body.innerHTML = rows.map(r => `
+      <tr>
+        <td>${r.code} — ${r.title}</td>
+        <td><span class="status-pill ${r.status}">${r.status}</span></td>
+        <td class="mono">${new Date(r.checked_in_at + 'Z').toLocaleString()}</td>
+      </tr>
+    `).join('');
+  }
+}
+
+let scanner = null;
+function startScanner() {
+  document.getElementById('checkin-msg').innerHTML = '';
+  document.getElementById('rescan-btn').style.display = 'none';
+  document.getElementById('qr-reader').style.display = 'block';
+  if (scanner) return;
+  scanner = new Html5Qrcode('qr-reader');
+  scanner.start(
+    { facingMode: 'environment' },
+    { fps: 10, qrbox: 240 },
+    onScanSuccess,
+    () => {}
+  ).catch(() => {
+    document.getElementById('checkin-msg').innerHTML = '<div class="msg err">Camera unavailable. Grant camera permission and reload.</div>';
+  });
+}
+
+async function onScanSuccess(decodedText) {
+  if (!scanner) return;
+  await scanner.stop();
+  scanner.clear();
+  scanner = null;
+  document.getElementById('qr-reader').style.display = 'none';
+
+  let payload;
+  try { payload = JSON.parse(decodedText); } catch (e) {
+    showResult('err', 'Unrecognized code.');
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/checkin', {
+      method: 'POST', headers: authHeaders,
+      body: JSON.stringify({ session_id: payload.session_id, token: payload.token, device_id: deviceId })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showResult('err', data.error);
+    } else if (data.status === 'flagged') {
+      showResult('warn', data.message);
+    } else {
+      showResult('ok', data.message);
+    }
+  } catch (e) {
+    showResult('err', 'Could not reach server.');
+  }
+}
+
+function showResult(kind, message) {
+  document.getElementById('checkin-msg').innerHTML = `<div class="msg ${kind}">${message}</div>`;
+  document.getElementById('rescan-btn').style.display = 'block';
+}
+
+document.getElementById('rescan-btn').onclick = startScanner;
+
+startScanner();
+</script>
+</body>
+</html>
