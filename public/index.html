@@ -43,6 +43,7 @@
         </svg>
         LECTURER
       </div>
+      <div class="auth-tab" id="tab-admin">ADMIN</div>
     </div>
 
     <!-- LOGIN FORM -->
@@ -166,6 +167,7 @@ let mode = 'login';
 
 document.getElementById('tab-student').onclick = () => { role = 'student'; render(); };
 document.getElementById('tab-lecturer').onclick = () => { role = 'lecturer'; render(); };
+document.getElementById('tab-admin').onclick = () => { role = 'admin'; mode = 'login'; render(); };
 document.getElementById('mode-signup-btn').onclick = () => { mode = 'signup'; render(); };
 document.getElementById('mode-login-btn').onclick = () => { mode = 'login'; render(); };
 document.getElementById('mode-login-btn2').onclick = () => { mode = 'login'; render(); };
@@ -178,10 +180,12 @@ function togglePassword(inputId) {
 function render() {
   document.getElementById('tab-student').classList.toggle('active', role === 'student');
   document.getElementById('tab-lecturer').classList.toggle('active', role === 'lecturer');
+  document.getElementById('tab-admin').classList.toggle('active', role === 'admin');
 
   document.getElementById('form-login').style.display = mode === 'login' ? 'block' : 'none';
   document.getElementById('form-signup-student').style.display = (mode === 'signup' && role === 'student') ? 'block' : 'none';
   document.getElementById('form-signup-lecturer').style.display = (mode === 'signup' && role === 'lecturer') ? 'block' : 'none';
+  document.getElementById('mode-signup-btn').style.display = role === 'admin' ? 'none' : 'block';
 
   // Clear messages
   document.querySelectorAll('#msg').forEach(el => el.innerHTML = '');
@@ -216,7 +220,7 @@ function onAuthed(data, r) {
   localStorage.setItem('attend_user', JSON.stringify(data.user));
   localStorage.setItem('attend_role', r);
   ensureDeviceId();
-  window.location.href = r === 'lecturer' ? 'lecturer.html' : 'student.html';
+  window.location.href = r === 'admin' ? 'admin.html' : r === 'lecturer' ? 'lecturer.html' : 'student.html';
 }
 
 function showMsg(kind, text) {

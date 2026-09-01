@@ -10,7 +10,7 @@ const bcrypt = require('bcryptjs');
 const QRCode = require('qrcode');
 const crypto = require('crypto');
 const { v4: uuidv4 } = require('uuid');
-const db = require('./db');
+const supabase = require('./supabase');
 
 const app = express();
 app.use(cors());
@@ -57,9 +57,11 @@ function hashDevice(deviceId) {
   return crypto.createHash('sha256').update(deviceId).digest('hex');
 }
 
-function logAudit(actorId, actorRole, action, details) {
-  db.prepare('INSERT INTO audit_log (id, actor_id, actor_role, action, details) VALUES (?, ?, ?, ?, ?)')
-    .run(uuidv4(), actorId, actorRole, action, JSON.stringify(details || {}));
+async function logAudit(actorId, actorRole, action, details) {
+  const { error } = await supabase.from('audit_log').insert({
+    id: uuidv4(), actor_id: actorId, actor_role: actorRole, action, details: details || {}
+  });
+  if (error) console.error('Audit logging failed:', error.message);
 }
 
 function rotateTokenIfNeeded(session) {
@@ -82,7 +84,7 @@ function badPassword(pw) {
 }
 
 // ---------- signup routes ----------
-app.post('/api/auth/register/student', (req, res) => {
+app.post('/api/auth/register/student', async (req, res) => {
   const { matric_no, name, email, password } = req.body;
   if (!matric_no || !name || !email || !password) {
     return res.status(400).json({ error: 'matric_no, name, email, and password are all required' });
@@ -90,19 +92,24 @@ app.post('/api/auth/register/student', (req, res) => {
   if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Enter a valid email address' });
   if (badPassword(password)) return res.status(400).json({ error: 'Password must be at least 8 characters' });
 
-  const existing = db.prepare('SELECT id FROM students WHERE email = ? OR matric_no = ?').get(email, matric_no);
-  if (existing) return res.status(409).json({ error: 'An account with that email or matric number already exists' });
+  const normalizedEmail = email.trim().toLowerCase();
+  const { data: existing, error: lookupError } = await supabase.from('students')
+    .select('id').or(`email.eq.${normalizedEmail},matric_no.eq.${matric_no.trim()}`).limit(1);
+  if (lookupError) return res.status(500).json({ error: 'Database lookup failed' });
+  if (existing?.length) return res.status(409).json({ error: 'An account with that email or matric number already exists' });
 
   const id = uuidv4();
-  db.prepare('INSERT INTO students (id, matric_no, name, email, password_hash) VALUES (?, ?, ?, ?, ?)')
-    .run(id, matric_no.trim(), name.trim(), email.trim().toLowerCase(), bcrypt.hashSync(password, 10));
+  const { error: insertError } = await supabase.from('students').insert({
+    id, matric_no: matric_no.trim(), name: name.trim(), email: normalizedEmail, password_hash: bcrypt.hashSync(password, 10)
+  });
+  if (insertError) return res.status(409).json({ error: 'An account with that email or matric number already exists' });
 
-  logAudit(id, 'student', 'signup', { email, matric_no });
+  void logAudit(id, 'student', 'signup', { email: normalizedEmail, matric_no });
   const token = sign({ id, role: 'student', name, email });
   res.status(201).json({ token, user: { id, name, email, matric_no } });
 });
 
-app.post('/api/auth/register/lecturer', (req, res) => {
+app.post('/api/auth/register/lecturer', async (req, res) => {
   const { name, email, password, invite_code } = req.body;
   if (!name || !email || !password || !invite_code) {
     return res.status(400).json({ error: 'name, email, password, and invite_code are all required' });
@@ -113,25 +120,33 @@ app.post('/api/auth/register/lecturer', (req, res) => {
   if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Enter a valid email address' });
   if (badPassword(password)) return res.status(400).json({ error: 'Password must be at least 8 characters' });
 
-  const existing = db.prepare('SELECT id FROM lecturers WHERE email = ?').get(email);
-  if (existing) return res.status(409).json({ error: 'An account with that email already exists' });
+  const normalizedEmail = email.trim().toLowerCase();
+  const { data: existing, error: lookupError } = await supabase.from('lecturers').select('id').eq('email', normalizedEmail).limit(1);
+  if (lookupError) return res.status(500).json({ error: 'Database lookup failed' });
+  if (existing?.length) return res.status(409).json({ error: 'An account with that email already exists' });
 
   const id = uuidv4();
-  db.prepare('INSERT INTO lecturers (id, name, email, password_hash) VALUES (?, ?, ?, ?)')
-    .run(id, name.trim(), email.trim().toLowerCase(), bcrypt.hashSync(password, 10));
+  const { error: insertError } = await supabase.from('lecturers').insert({
+    id, name: name.trim(), email: normalizedEmail, password_hash: bcrypt.hashSync(password, 10)
+  });
+  if (insertError) return res.status(409).json({ error: 'An account with that email already exists' });
 
-  logAudit(id, 'lecturer', 'signup', { email });
+  void logAudit(id, 'lecturer', 'signup', { email: normalizedEmail });
   const token = sign({ id, role: 'lecturer', name, email });
   res.status(201).json({ token, user: { id, name, email } });
 });
 
 // ---------- auth routes ----------
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   const { email, password, role } = req.body;
   if (!email || !password || !role) return res.status(400).json({ error: 'email, password, role required' });
 
-  const table = role === 'lecturer' ? 'lecturers' : 'students';
-  const user = db.prepare(`SELECT * FROM ${table} WHERE email = ?`).get(email);
+  if (!['student', 'lecturer', 'admin'].includes(role)) {
+    return res.status(400).json({ error: 'Invalid account role' });
+  }
+  const table = role === 'lecturer' ? 'lecturers' : role === 'admin' ? 'administrators' : 'students';
+  const { data: user, error } = await supabase.from(table).select('*').eq('email', email.trim().toLowerCase()).maybeSingle();
+  if (error) return res.status(500).json({ error: 'Database lookup failed' });
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
     return res.status(401).json({ error: 'Invalid credentials' });
   }
@@ -144,6 +159,35 @@ app.post('/api/auth/login', (req, res) => {
 });
 
 // ---------- lecturer routes ----------
+app.get('/api/admin/overview', auth('admin'), async (req, res) => {
+  const [lecturers, courses, sessions, records] = await Promise.all([
+    supabase.from('lecturers').select('id,name,email,created_at').order('name'),
+    supabase.from('courses').select('*').order('code'),
+    supabase.from('sessions').select('*').order('started_at', { ascending: false }),
+    supabase.from('attendance_records').select('*').order('checked_in_at', { ascending: false })
+  ]);
+  const error = lecturers.error || courses.error || sessions.error || records.error;
+  if (error) return res.status(500).json({ error: 'Could not load administrator overview' });
+  res.json({ lecturers: lecturers.data, courses: courses.data, sessions: sessions.data, attendance: records.data });
+});
+
+app.get('/api/admin/attendance.csv', auth('admin'), async (req, res) => {
+  const { data: records, error } = await supabase.from('attendance_records')
+    .select('status,flag_reason,checked_in_at,students(name,matric_no),sessions(courses(code,title,lecturers(name,email)))')
+    .order('checked_in_at', { ascending: false });
+  if (error) return res.status(500).json({ error: 'Could not export attendance' });
+  const esc = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
+  const rows = ['Lecturer,Email,Course code,Course title,Student,Matric number,Status,Flag reason,Checked in'];
+  records.forEach(record => rows.push([
+    record.sessions?.courses?.lecturers?.name, record.sessions?.courses?.lecturers?.email,
+    record.sessions?.courses?.code, record.sessions?.courses?.title, record.students?.name,
+    record.students?.matric_no, record.status, record.flag_reason, record.checked_in_at
+  ].map(esc).join(',')));
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="attend-all-attendance.csv"');
+  res.send(rows.join('\n'));
+});
+
 app.get('/api/courses', auth('lecturer'), (req, res) => {
   const courses = db.prepare('SELECT * FROM courses WHERE lecturer_id = ?').all(req.user.id);
   res.json(courses);

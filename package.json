@@ -5,12 +5,15 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "verify-deployment": "node verify-deployment.js",
+    "generate-secret": "node generate-jwt-secret.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@supabase/supabase-js": "^2.109.0",
     "bcryptjs": "^3.0.3",
     "better-sqlite3": "^11.10.0",
     "cors": "^2.8.6",
@@ -19,6 +22,7 @@
     "jsonwebtoken": "^9.0.3",
     "pdfkit": "^0.20.1",
     "qrcode": "^1.5.4",
-    "uuid": "^14.0.2"
+    "uuid": "^14.0.2",
+    "ws": "^8.21.3"
   }
 }
