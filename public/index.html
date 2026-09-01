@@ -7,60 +7,157 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="auth-page">
-<div class="wrap" style="max-width:420px; padding-top:60px;">
-  <div class="brand" style="justify-content:center; margin-bottom:6px;">
-    <span class="dot"></span> ATTEND
-  </div>
-  <div class="brand-sub" style="text-align:center; margin-bottom:32px;">proof of presence — no loss of data, ever</div>
+<div class="auth-container">
+  <header class="auth-header">
+    <div class="checkmark-icon" aria-hidden="true">
+      <svg width="64" height="64" viewBox="0 0 64 64" fill="none">
+        <circle cx="32" cy="32" r="28" stroke="#3dff88" stroke-width="1.5" opacity="0.3"/>
+        <circle cx="32" cy="32" r="22" stroke="#3dff88" stroke-width="1.5" opacity="0.2"/>
+        <circle cx="32" cy="32" r="16" fill="none" stroke="#3dff88" stroke-width="2"/>
+        <circle cx="32" cy="32" r="12" fill="#3dff88"/>
+        <path d="M25 32L30 37L40 27" stroke="#08130c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <div class="auth-brand"><span></span>ATTEND</div>
+    <div class="auth-brand-sub"><span></span>proof of presence &mdash; no loss of data, ever<span></span></div>
+  </header>
+  <div class="auth-card">
+    <div class="auth-brand-sub">proof of presence — no loss of data, ever</div>
 
-  <div class="card">
-    <div class="tabs" style="margin-bottom:20px;">
-      <div class="tab active" id="tab-student">Student</div>
-      <div class="tab" id="tab-lecturer">Lecturer</div>
+    <!-- Role Tabs -->
+    <div class="auth-tabs">
+      <div class="auth-tab active" id="tab-student">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M2 15c0-2.21 4.47-4 6-4s6 1.79 6 4"/>
+          <circle cx="8" cy="6" r="2"/>
+          <path d="M15 7.5c.6 0 1.5.3 1.5 1.5M17.5 10c.8 0 1.5.7 1.5 1.5"/>
+        </svg>
+        STUDENT
+      </div>
+      <div class="auth-tab" id="tab-lecturer">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+          <circle cx="8" cy="6" r="2"/>
+          <path d="M2 15c0-2.21 4.47-4 6-4s6 1.79 6 4"/>
+          <path d="M15 7c0-1.1.9-2 2-2s2 .9 2 2-1 3-2 3-2-1.9-2-3z"/>
+          <path d="M17 12c1.1 0 2 .9 2 2v2"/>
+        </svg>
+        LECTURER
+      </div>
     </div>
 
-    <div class="tabs" style="margin-bottom:20px; border-bottom:none;">
-      <div class="tab active" id="mode-login">Sign in</div>
-      <div class="tab" id="mode-signup">Create account</div>
-    </div>
+    <!-- LOGIN FORM -->
+    <div id="form-login" class="auth-form">
+      <h2 class="auth-heading">Welcome back</h2>
+      <p class="auth-subheading">Sign in to continue to your account</p>
 
-    <!-- LOGIN -->
-    <div id="form-login">
-      <label>Email</label>
-      <input type="email" id="li-email" autocomplete="username">
-      <label>Password</label>
-      <input type="password" id="li-password" autocomplete="current-password">
-      <button id="login-btn" style="width:100%;">Sign in</button>
+      <label for="li-email" class="auth-label">Email</label>
+      <div class="input-group">
+        <svg class="input-icon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M1 4h16v10c0 .6-.4 1-1 1H2c-.6 0-1-.4-1-1V4z"/>
+          <path d="M1 4l8 5 8-5"/>
+        </svg>
+        <input type="email" id="li-email" placeholder="Enter your email" autocomplete="username">
+      </div>
+
+      <label for="li-password" class="auth-label">Password</label>
+      <div class="input-group">
+        <svg class="input-icon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M3 8h12c1 0 2 .9 2 2v6c0 1.1-.9 2-2 2H3c-1.1 0-2-.9-2-2v-6c0-1.1.9-2 2-2z"/>
+          <path d="M5 8V5c0-1.7 1.3-3 3-3s3 1.3 3 3v3M9 12v2"/>
+        </svg>
+        <input type="password" id="li-password" placeholder="Enter your password" autocomplete="current-password">
+        <button type="button" class="password-toggle" onclick="togglePassword('li-password')">
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M9 3C4 3 .5 7 .5 9s3.5 6 8.5 6 8.5-4 8.5-6-3.5-6-8.5-6z"/>
+            <circle cx="9" cy="9" r="2" fill="currentColor"/>
+          </svg>
+        </button>
+      </div>
+
+      <a href="#" class="forgot-password">Forgot password?</a>
+
+      <button id="login-btn" class="btn-primary">SIGN IN</button>
+
+      <div class="divider">OR</div>
+
+      <button id="mode-signup-btn" class="btn-secondary">CREATE ACCOUNT</button>
+
+      <div id="msg"></div>
     </div>
 
     <!-- SIGNUP: STUDENT -->
-    <div id="form-signup-student" style="display:none;">
-      <label>Full name</label>
-      <input type="text" id="su-s-name">
-      <label>Matric number</label>
-      <input type="text" id="su-s-matric" placeholder="BU/20**/****">
-      <label>Email</label>
-      <input type="email" id="su-s-email">
-      <label>Password</label>
-      <input type="password" id="su-s-password" placeholder="min. 8 characters">
-      <button id="signup-student-btn" style="width:100%;">Create student account</button>
+    <div id="form-signup-student" class="auth-form" style="display:none;">
+      <h2 class="auth-heading">Create account</h2>
+      <p class="auth-subheading">Join as a student</p>
+
+      <div class="input-group">
+        <input type="text" id="su-s-name" placeholder="Full name">
+      </div>
+
+      <div class="input-group">
+        <input type="text" id="su-s-matric" placeholder="Matric number (BU/20**/****)">
+      </div>
+
+      <div class="input-group">
+        <input type="email" id="su-s-email" placeholder="Email">
+      </div>
+
+      <div class="input-group">
+        <input type="password" id="su-s-password" placeholder="Password (min. 8 characters)">
+      </div>
+
+      <button id="signup-student-btn" class="btn-primary">CREATE STUDENT ACCOUNT</button>
+
+      <div class="divider">OR</div>
+
+      <button id="mode-login-btn" class="btn-secondary">SIGN IN</button>
+
+      <div id="msg"></div>
     </div>
 
     <!-- SIGNUP: LECTURER -->
-    <div id="form-signup-lecturer" style="display:none;">
-      <label>Full name</label>
-      <input type="text" id="su-l-name">
-      <label>Email</label>
-      <input type="email" id="su-l-email">
-      <label>Password</label>
-      <input type="password" id="su-l-password" placeholder="min. 8 characters">
-      <label>Staff invite code</label>
-      <input type="text" id="su-l-invite" placeholder="given to you by your department">
-      <button id="signup-lecturer-btn" style="width:100%;">Create lecturer account</button>
+    <div id="form-signup-lecturer" class="auth-form" style="display:none;">
+      <h2 class="auth-heading">Create account</h2>
+      <p class="auth-subheading">Join as a lecturer</p>
+
+      <div class="input-group">
+        <input type="text" id="su-l-name" placeholder="Full name">
+      </div>
+
+      <div class="input-group">
+        <input type="email" id="su-l-email" placeholder="Email">
+      </div>
+
+      <div class="input-group">
+        <input type="password" id="su-l-password" placeholder="Password (min. 8 characters)">
+      </div>
+
+      <div class="input-group">
+        <input type="text" id="su-l-invite" placeholder="Staff invite code">
+      </div>
+
+      <button id="signup-lecturer-btn" class="btn-primary">CREATE LECTURER ACCOUNT</button>
+
+      <div class="divider">OR</div>
+
+      <button id="mode-login-btn2" class="btn-secondary">SIGN IN</button>
+
+      <div id="msg"></div>
     </div>
 
-    <div id="msg"></div>
   </div>
+
+  <!-- Security Message -->
+    <div class="security-notice">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.2">
+        <path d="M10 1L3 4v6c0 5 7 8 7 8s7-3 7-8V4l-7-3z"/>
+        <path d="M7 10l2 2 4-4" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div>
+        <strong>Your data is secure with ATTEND</strong>
+        <p>We never lose your proof of presence.</p>
+      </div>
+    </div>
 </div>
 
 <script>
@@ -69,19 +166,25 @@ let mode = 'login';
 
 document.getElementById('tab-student').onclick = () => { role = 'student'; render(); };
 document.getElementById('tab-lecturer').onclick = () => { role = 'lecturer'; render(); };
-document.getElementById('mode-login').onclick = () => { mode = 'login'; render(); };
-document.getElementById('mode-signup').onclick = () => { mode = 'signup'; render(); };
+document.getElementById('mode-signup-btn').onclick = () => { mode = 'signup'; render(); };
+document.getElementById('mode-login-btn').onclick = () => { mode = 'login'; render(); };
+document.getElementById('mode-login-btn2').onclick = () => { mode = 'login'; render(); };
+
+function togglePassword(inputId) {
+  const input = document.getElementById(inputId);
+  input.type = input.type === 'password' ? 'text' : 'password';
+}
 
 function render() {
   document.getElementById('tab-student').classList.toggle('active', role === 'student');
   document.getElementById('tab-lecturer').classList.toggle('active', role === 'lecturer');
-  document.getElementById('mode-login').classList.toggle('active', mode === 'login');
-  document.getElementById('mode-signup').classList.toggle('active', mode === 'signup');
 
   document.getElementById('form-login').style.display = mode === 'login' ? 'block' : 'none';
   document.getElementById('form-signup-student').style.display = (mode === 'signup' && role === 'student') ? 'block' : 'none';
   document.getElementById('form-signup-lecturer').style.display = (mode === 'signup' && role === 'lecturer') ? 'block' : 'none';
-  document.getElementById('msg').innerHTML = '';
+
+  // Clear messages
+  document.querySelectorAll('#msg').forEach(el => el.innerHTML = '');
 }
 render();
 
@@ -117,7 +220,9 @@ function onAuthed(data, r) {
 }
 
 function showMsg(kind, text) {
-  document.getElementById('msg').innerHTML = `<div class="msg ${kind}">${text}</div>`;
+  document.querySelectorAll('#msg').forEach(el => {
+    el.innerHTML = `<div class="msg ${kind}">${text}</div>`;
+  });
 }
 
 document.getElementById('login-btn').onclick = async () => {
