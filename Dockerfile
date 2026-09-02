@@ -7,7 +7,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --only=production
 
 # Copy application code
-COPY server.js supabase.js ./
+COPY server.js ./
 COPY public public/
 COPY certs certs/
 
