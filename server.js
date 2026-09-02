@@ -64,13 +64,13 @@ async function logAudit(actorId, actorRole, action, details) {
   if (error) console.error('Audit logging failed:', error.message);
 }
 
-function rotateTokenIfNeeded(session) {
+async function rotateTokenIfNeeded(session) {
   const now = Date.now();
   if (!session.current_token || !session.token_expires_at || now >= session.token_expires_at) {
     const newToken = crypto.randomBytes(16).toString('hex');
     const expiresAt = now + TOKEN_TTL_MS;
-    db.prepare('UPDATE sessions SET current_token = ?, token_expires_at = ? WHERE id = ?')
-      .run(newToken, expiresAt, session.id);
+    const { error } = await supabase.from('sessions').update({ current_token: newToken, token_expires_at: expiresAt }).eq('id', session.id);
+    if (error) throw new Error('Could not rotate session token');
     return { current_token: newToken, token_expires_at: expiresAt };
   }
   return { current_token: session.current_token, token_expires_at: session.token_expires_at };
@@ -188,53 +188,58 @@ app.get('/api/admin/attendance.csv', auth('admin'), async (req, res) => {
   res.send(rows.join('\n'));
 });
 
-app.get('/api/courses', auth('lecturer'), (req, res) => {
-  const courses = db.prepare('SELECT * FROM courses WHERE lecturer_id = ?').all(req.user.id);
-  res.json(courses);
+app.get('/api/courses', auth('lecturer'), async (req, res) => {
+  const { data, error } = await supabase.from('courses').select('*').eq('lecturer_id', req.user.id);
+  if (error) return res.status(500).json({ error: 'Could not load courses' });
+  res.json(data);
 });
 
-app.post('/api/courses', auth('lecturer'), (req, res) => {
+app.post('/api/courses', auth('lecturer'), async (req, res) => {
   const { code, title } = req.body;
   if (!code || !title) return res.status(400).json({ error: 'code and title are required' });
 
   const id = uuidv4();
-  db.prepare('INSERT INTO courses (id, code, title, lecturer_id) VALUES (?, ?, ?, ?)')
-    .run(id, code.trim().toUpperCase(), title.trim(), req.user.id);
+  const { error } = await supabase.from('courses').insert({ id, code: code.trim().toUpperCase(), title: title.trim(), lecturer_id: req.user.id });
+  if (error) return res.status(500).json({ error: 'Could not create course' });
 
   logAudit(req.user.id, 'lecturer', 'course_create', { course_id: id, code });
   res.status(201).json({ id, code: code.trim().toUpperCase(), title: title.trim() });
 });
 
-app.post('/api/sessions/start', auth('lecturer'), (req, res) => {
+app.post('/api/sessions/start', auth('lecturer'), async (req, res) => {
   const { course_id } = req.body;
-  const course = db.prepare('SELECT * FROM courses WHERE id = ? AND lecturer_id = ?').get(course_id, req.user.id);
+  const { data: course, error: courseError } = await supabase.from('courses').select('*').eq('id', course_id).eq('lecturer_id', req.user.id).maybeSingle();
+  if (courseError) return res.status(500).json({ error: 'Could not load course' });
   if (!course) return res.status(404).json({ error: 'Course not found' });
 
   const id = uuidv4();
   const token = crypto.randomBytes(16).toString('hex');
   const expiresAt = Date.now() + TOKEN_TTL_MS;
-  db.prepare('INSERT INTO sessions (id, course_id, lecturer_id, status, current_token, token_expires_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(id, course_id, req.user.id, 'active', token, expiresAt);
+  const { error } = await supabase.from('sessions').insert({ id, course_id, lecturer_id: req.user.id, status: 'active', current_token: token, token_expires_at: expiresAt });
+  if (error) return res.status(500).json({ error: 'Could not start session' });
 
   logAudit(req.user.id, 'lecturer', 'session_start', { session_id: id, course_id });
   res.json({ session_id: id, course_code: course.code, course_title: course.title });
 });
 
-app.post('/api/sessions/:id/end', auth('lecturer'), (req, res) => {
-  const session = db.prepare('SELECT * FROM sessions WHERE id = ? AND lecturer_id = ?').get(req.params.id, req.user.id);
+app.post('/api/sessions/:id/end', auth('lecturer'), async (req, res) => {
+  const { data: session, error: lookupError } = await supabase.from('sessions').select('*').eq('id', req.params.id).eq('lecturer_id', req.user.id).maybeSingle();
+  if (lookupError) return res.status(500).json({ error: 'Could not load session' });
   if (!session) return res.status(404).json({ error: 'Session not found' });
-  db.prepare("UPDATE sessions SET status = 'ended', ended_at = CURRENT_TIMESTAMP WHERE id = ?").run(session.id);
-  logAudit(req.user.id, 'lecturer', 'session_end', { session_id: session.id });
+  const { error } = await supabase.from('sessions').update({ status: 'ended', ended_at: new Date().toISOString() }).eq('id', session.id);
+  if (error) return res.status(500).json({ error: 'Could not end session' });
+  void logAudit(req.user.id, 'lecturer', 'session_end', { session_id: session.id });
   res.json({ ok: true });
 });
 
 // Lecturer polls this to get the current rotating QR (as data URL) + roster
 app.get('/api/sessions/:id/qr', auth('lecturer'), async (req, res) => {
-  const session = db.prepare('SELECT * FROM sessions WHERE id = ? AND lecturer_id = ?').get(req.params.id, req.user.id);
+  const { data: session, error } = await supabase.from('sessions').select('*').eq('id', req.params.id).eq('lecturer_id', req.user.id).maybeSingle();
+  if (error) return res.status(500).json({ error: 'Could not load session' });
   if (!session) return res.status(404).json({ error: 'Session not found' });
   if (session.status !== 'active') return res.status(400).json({ error: 'Session has ended' });
 
-  const rotated = rotateTokenIfNeeded(session);
+  const rotated = await rotateTokenIfNeeded(session);
   const qrPayload = JSON.stringify({ session_id: session.id, token: rotated.current_token });
   const qrDataUrl = await QRCode.toDataURL(qrPayload, { margin: 1, width: 300 });
 
@@ -244,68 +249,34 @@ app.get('/api/sessions/:id/qr', auth('lecturer'), async (req, res) => {
   });
 });
 
-app.get('/api/sessions/:id/roster', auth('lecturer'), (req, res) => {
-  const session = db.prepare('SELECT * FROM sessions WHERE id = ? AND lecturer_id = ?').get(req.params.id, req.user.id);
+app.get('/api/sessions/:id/roster', auth('lecturer'), async (req, res) => {
+  const { data: session, error: sessionError } = await supabase.from('sessions').select('*').eq('id', req.params.id).eq('lecturer_id', req.user.id).maybeSingle();
+  if (sessionError) return res.status(500).json({ error: 'Could not load session' });
   if (!session) return res.status(404).json({ error: 'Session not found' });
-
-  const roster = db.prepare(`
-    SELECT ar.id, s.matric_no, s.name, ar.status, ar.flag_reason, ar.checked_in_at
-    FROM attendance_records ar JOIN students s ON s.id = ar.student_id
-    WHERE ar.session_id = ? ORDER BY ar.checked_in_at ASC
-  `).all(session.id);
+  const { data: rows, error } = await supabase.from('attendance_records')
+    .select('id,status,flag_reason,checked_in_at,students(matric_no,name)').eq('session_id', session.id).order('checked_in_at');
+  if (error) return res.status(500).json({ error: 'Could not load roster' });
+  const roster = rows.map(row => ({ ...row, matric_no: row.students?.matric_no, name: row.students?.name, students: undefined }));
 
   res.json({ session_status: session.status, roster });
 });
 
 // Lecturer manual override (mark present/flagged manually — logged in audit trail)
-app.get('/api/sessions/history', auth('lecturer'), (req, res) => {
-  const sessions = db.prepare(`
-    SELECT
-      se.id,
-      se.status,
-      se.started_at,
-      se.ended_at,
-      c.code AS course_code,
-      c.title AS course_title,
-      COALESCE(SUM(CASE WHEN ar.status = 'present' THEN 1 ELSE 0 END), 0) AS present_count,
-      COALESCE(SUM(CASE WHEN ar.status = 'flagged' THEN 1 ELSE 0 END), 0) AS flagged_count
-    FROM sessions se
-    JOIN courses c ON c.id = se.course_id
-    LEFT JOIN attendance_records ar ON ar.session_id = se.id
-    WHERE se.lecturer_id = ?
-    GROUP BY se.id
-    ORDER BY se.started_at DESC
-  `).all(req.user.id);
-
-  res.json(sessions);
+app.get('/api/sessions/history', auth('lecturer'), async (req, res) => {
+  const { data, error } = await supabase.from('sessions').select('id,status,started_at,ended_at,courses(code,title),attendance_records(status)').eq('lecturer_id', req.user.id).order('started_at', { ascending: false });
+  if (error) return res.status(500).json({ error: 'Could not load session history' });
+  res.json(data.map(session => ({ id: session.id, status: session.status, started_at: session.started_at, ended_at: session.ended_at, course_code: session.courses?.code, course_title: session.courses?.title, present_count: session.attendance_records.filter(r => r.status === 'present').length, flagged_count: session.attendance_records.filter(r => r.status === 'flagged').length })));
 });
 
-app.get('/api/sessions/daily-report', auth('lecturer'), (req, res) => {
+app.get('/api/sessions/daily-report', auth('lecturer'), async (req, res) => {
   const date = String(req.query.date || '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return res.status(400).json({ error: 'Provide a report date in YYYY-MM-DD format' });
   }
 
-  const sessions = db.prepare(`
-    SELECT se.id, se.status, se.started_at, se.ended_at, c.code AS course_code, c.title AS course_title
-    FROM sessions se
-    JOIN courses c ON c.id = se.course_id
-    WHERE se.lecturer_id = ? AND date(se.started_at) = ?
-    ORDER BY se.started_at ASC
-  `).all(req.user.id, date);
-
-  const recordsBySession = db.prepare(`
-    SELECT s.matric_no, s.name, ar.status, ar.checked_in_at
-    FROM attendance_records ar
-    JOIN students s ON s.id = ar.student_id
-    WHERE ar.session_id = ?
-    ORDER BY ar.checked_in_at ASC
-  `);
-
-  const reportSessions = sessions.map(session => ({
-    ...session,
-    records: recordsBySession.all(session.id)
-  }));
+  const { data, error } = await supabase.from('sessions').select('id,status,started_at,ended_at,courses(code,title),attendance_records(status,checked_in_at,students(matric_no,name))').eq('lecturer_id', req.user.id).gte('started_at', `${date}T00:00:00.000Z`).lt('started_at', `${date}T23:59:59.999Z`).order('started_at');
+  if (error) return res.status(500).json({ error: 'Could not load report data' });
+  const reportSessions = data.map(session => ({ id: session.id, status: session.status, started_at: session.started_at, ended_at: session.ended_at, course_code: session.courses?.code, course_title: session.courses?.title, records: session.attendance_records.map(record => ({ ...record, matric_no: record.students?.matric_no, name: record.students?.name })) }));
 
   const formatTime = (timestamp) => timestamp
     ? new Date(`${timestamp}Z`).toLocaleString('en-NG', { timeZone: 'Africa/Lagos' })
@@ -394,47 +365,41 @@ app.get('/api/sessions/daily-report', auth('lecturer'), (req, res) => {
   doc.end();
 });
 
-app.post('/api/sessions/:id/override', auth('lecturer'), (req, res) => {
+app.post('/api/sessions/:id/override', auth('lecturer'), async (req, res) => {
   const { student_matric_no, status } = req.body;
-  const session = db.prepare('SELECT * FROM sessions WHERE id = ? AND lecturer_id = ?').get(req.params.id, req.user.id);
+  const { data: session } = await supabase.from('sessions').select('*').eq('id', req.params.id).eq('lecturer_id', req.user.id).maybeSingle();
   if (!session) return res.status(404).json({ error: 'Session not found' });
 
-  const student = db.prepare('SELECT * FROM students WHERE matric_no = ?').get(student_matric_no);
+  const { data: student } = await supabase.from('students').select('*').eq('matric_no', student_matric_no).maybeSingle();
   if (!student) return res.status(404).json({ error: 'Student not found' });
 
-  const existing = db.prepare('SELECT * FROM attendance_records WHERE session_id = ? AND student_id = ?').get(session.id, student.id);
+  const { data: existing } = await supabase.from('attendance_records').select('*').eq('session_id', session.id).eq('student_id', student.id).maybeSingle();
   if (existing) {
-    db.prepare('UPDATE attendance_records SET status = ?, flag_reason = ? WHERE id = ?')
-      .run(status, 'lecturer_override', existing.id);
+    await supabase.from('attendance_records').update({ status, flag_reason: 'lecturer_override' }).eq('id', existing.id);
   } else {
-    db.prepare(`INSERT INTO attendance_records (id, session_id, student_id, method, status, flag_reason)
-      VALUES (?, ?, ?, 'manual_override', ?, 'lecturer_override')`)
-      .run(uuidv4(), session.id, student.id, status);
+    await supabase.from('attendance_records').insert({ id: uuidv4(), session_id: session.id, student_id: student.id, method: 'manual_override', status, flag_reason: 'lecturer_override' });
   }
-  logAudit(req.user.id, 'lecturer', 'manual_override', { session_id: session.id, student_matric_no, status });
+  void logAudit(req.user.id, 'lecturer', 'manual_override', { session_id: session.id, student_matric_no, status });
   res.json({ ok: true });
 });
 
 // ---------- student routes ----------
-app.get('/api/students/me/attendance', auth('student'), (req, res) => {
-  const rows = db.prepare(`
-    SELECT ar.checked_in_at, ar.status, c.code, c.title
-    FROM attendance_records ar
-    JOIN sessions se ON se.id = ar.session_id
-    JOIN courses c ON c.id = se.course_id
-    WHERE ar.student_id = ?
-    ORDER BY ar.checked_in_at DESC
-  `).all(req.user.id);
+app.get('/api/students/me/attendance', auth('student'), async (req, res) => {
+  const { data, error } = await supabase.from('attendance_records')
+    .select('checked_in_at,status,sessions(courses(code,title))').eq('student_id', req.user.id).order('checked_in_at', { ascending: false });
+  if (error) return res.status(500).json({ error: 'Could not load attendance' });
+  const rows = data.map(row => ({ checked_in_at: row.checked_in_at, status: row.status, code: row.sessions?.courses?.code, title: row.sessions?.courses?.title }));
   res.json(rows);
 });
 
-app.post('/api/checkin', auth('student'), (req, res) => {
+app.post('/api/checkin', auth('student'), async (req, res) => {
   const { session_id, token, device_id } = req.body;
   if (!session_id || !token || !device_id) {
     return res.status(400).json({ error: 'session_id, token, device_id required' });
   }
 
-  const session = db.prepare('SELECT * FROM sessions WHERE id = ?').get(session_id);
+  const { data: session, error: sessionError } = await supabase.from('sessions').select('*').eq('id', session_id).maybeSingle();
+  if (sessionError) return res.status(500).json({ error: 'Could not load session' });
   if (!session || session.status !== 'active') {
     return res.status(400).json({ error: 'Session not active' });
   }
@@ -442,7 +407,8 @@ app.post('/api/checkin', auth('student'), (req, res) => {
     return res.status(400).json({ error: 'QR code expired — ask lecturer to refresh and rescan' });
   }
 
-  const student = db.prepare('SELECT * FROM students WHERE id = ?').get(req.user.id);
+  const { data: student, error: studentError } = await supabase.from('students').select('*').eq('id', req.user.id).maybeSingle();
+  if (studentError || !student) return res.status(500).json({ error: 'Could not load student account' });
   const incomingHash = hashDevice(device_id);
 
   // Device binding: first check-in ever binds the device to this account.
@@ -451,25 +417,17 @@ app.post('/api/checkin', auth('student'), (req, res) => {
   let flagReason = null;
 
   if (!student.device_id_hash) {
-    db.prepare('UPDATE students SET device_id_hash = ?, device_bound_at = CURRENT_TIMESTAMP WHERE id = ?')
-      .run(incomingHash, student.id);
+    const { error } = await supabase.from('students').update({ device_id_hash: incomingHash, device_bound_at: new Date().toISOString() }).eq('id', student.id);
+    if (error) return res.status(500).json({ error: 'Could not bind device' });
   } else if (student.device_id_hash !== incomingHash) {
     status = 'flagged';
     flagReason = 'device_mismatch';
   }
 
-  try {
-    db.prepare(`INSERT INTO attendance_records (id, session_id, student_id, method, device_id_hash, status, flag_reason)
-      VALUES (?, ?, ?, 'qr_device_bind', ?, ?, ?)`)
-      .run(uuidv4(), session_id, student.id, incomingHash, status, flagReason);
-  } catch (e) {
-    if (String(e).includes('UNIQUE')) {
-      return res.status(409).json({ error: 'Already checked in for this session' });
-    }
-    throw e;
-  }
+  const { error: recordError } = await supabase.from('attendance_records').insert({ id: uuidv4(), session_id, student_id: student.id, method: 'qr_device_bind', device_id_hash: incomingHash, status, flag_reason: flagReason });
+  if (recordError) return res.status(recordError.code === '23505' ? 409 : 500).json({ error: recordError.code === '23505' ? 'Already checked in for this session' : 'Could not record attendance' });
 
-  logAudit(student.id, 'student', 'checkin', { session_id, status, flagReason });
+  void logAudit(student.id, 'student', 'checkin', { session_id, status, flagReason });
 
   if (status === 'flagged') {
     return res.status(200).json({
@@ -482,13 +440,16 @@ app.post('/api/checkin', auth('student'), (req, res) => {
 });
 
 // Active session lookup for a course (student convenience — still requires scanning the QR to actually check in)
-app.get('/api/courses/:id/active-session', auth('student'), (req, res) => {
-  const session = db.prepare("SELECT id FROM sessions WHERE course_id = ? AND status = 'active' ORDER BY started_at DESC LIMIT 1").get(req.params.id);
+app.get('/api/courses/:id/active-session', auth('student'), async (req, res) => {
+  const { data: session, error } = await supabase.from('sessions').select('id').eq('course_id', req.params.id).eq('status', 'active').order('started_at', { ascending: false }).limit(1).maybeSingle();
+  if (error) return res.status(500).json({ error: 'Could not load active session' });
   res.json({ session_id: session ? session.id : null });
 });
 
-app.get('/api/courses/all', auth('student'), (req, res) => {
-  res.json(db.prepare('SELECT id, code, title FROM courses').all());
+app.get('/api/courses/all', auth('student'), async (req, res) => {
+  const { data, error } = await supabase.from('courses').select('id,code,title').order('code');
+  if (error) return res.status(500).json({ error: 'Could not load courses' });
+  res.json(data);
 });
 
 const PORT = process.env.PORT || 3001;
